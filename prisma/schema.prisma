@@ -1,0 +1,182 @@
+// Prisma Schema for 公考刷题 App
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "sqlite"
+}
+
+// ========== 用户 ==========
+model User {
+  id        String   @id @default(cuid())
+  username  String   @unique
+  password  String   // bcrypt hashed
+  name      String?
+  role      String   @default("user") // user | admin
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  examRecords   ExamRecord[]
+  mistakeItems  MistakeItem[]
+  essaySubmissions EssaySubmission[]
+}
+
+// ========== 分类（模块） ==========
+model Category {
+  id        String   @id @default(cuid())
+  name      String   // 如：言语理解、数量关系、判断推理、资料分析、常识判断
+  slug      String   @unique
+  parentId  String?
+  parent    Category? @relation("CategoryTree", fields: [parentId], references: [id])
+  children  Category[] @relation("CategoryTree")
+  sortOrder Int      @default(0)
+  createdAt DateTime @default(now())
+
+  questions  Question[]
+  examPapers ExamPaper[]
+}
+
+// ========== 标签 ==========
+model Tag {
+  id        String   @id @default(cuid())
+  name      String   @unique // 如：2024国考、2023省考、真题、模拟
+  createdAt DateTime @default(now())
+
+  questions Question[]
+}
+
+// ========== 题目 ==========
+model Question {
+  id            String   @id @default(cuid())
+  content       String   // 题干（支持 Markdown）
+  options       String?  // JSON 数组：["A. xxx", "B. xxx", "C. xxx", "D. xxx"]
+  answer        String   // 正确答案
+  explanation   String?  // 解析（Markdown）
+  difficulty    Int      @default(3) // 1-5
+  questionType  String   @default("single") // single | multi | essay
+  year          Int?     // 年份
+  province      String?  // 省份
+  source        String?  // 来源
+  categoryId    String
+  category      Category @relation(fields: [categoryId], references: [id])
+  createdAt     DateTime @default(now())
+  updatedAt     DateTime @updatedAt
+
+  images        QuestionImage[]
+  tags          Tag[]
+  answerRecords AnswerRecord[]
+  mistakeItems  MistakeItem[]
+  paperQuestions PaperQuestion[]
+  essaySubmissions EssaySubmission[]
+}
+
+// ========== 题目配图 ==========
+model QuestionImage {
+  id         String   @id @default(cuid())
+  url        String
+  alt        String?
+  questionId String
+  question   Question @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  sortOrder  Int      @default(0)
+  createdAt  DateTime @default(now())
+}
+
+// ========== 试卷 ==========
+model ExamPaper {
+  id          String   @id @default(cuid())
+  title       String   // 如：2024年国考行测真题
+  description String?
+  paperType   String   @default("fixed") // fixed | random | smart
+  timeLimit   Int      @default(120) // 分钟
+  categoryId  String?
+  category    Category? @relation(fields: [categoryId], references: [id])
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  questions PaperQuestion[]
+  records   ExamRecord[]
+}
+
+// ========== 试卷-题目关联 ==========
+model PaperQuestion {
+  id         String    @id @default(cuid())
+  paperId    String
+  paper      ExamPaper @relation(fields: [paperId], references: [id], onDelete: Cascade)
+  questionId String
+  question   Question  @relation(fields: [questionId], references: [id], onDelete: Cascade)
+  sortOrder  Int       @default(0)
+
+  @@unique([paperId, questionId])
+}
+
+// ========== 考试记录 ==========
+model ExamRecord {
+  id         String    @id @default(cuid())
+  userId     String
+  user       User      @relation(fields: [userId], references: [id])
+  paperId    String?
+  paper      ExamPaper? @relation(fields: [paperId], references: [id])
+  mode       String    @default("practice") // practice | exam | mistake_review
+  score      Int?
+  totalCount Int       @default(0)
+  correctCount Int     @default(0)
+  duration   Int       @default(0) // 用时（秒）
+  status     String    @default("in_progress") // in_progress | completed | abandoned
+  startedAt  DateTime  @default(now())
+  finishedAt DateTime?
+
+  answers AnswerRecord[]
+}
+
+// ========== 答题记录 ==========
+model AnswerRecord {
+  id         String     @id @default(cuid())
+  examRecordId String
+  examRecord ExamRecord @relation(fields: [examRecordId], references: [id], onDelete: Cascade)
+  questionId String
+  question   Question   @relation(fields: [questionId], references: [id])
+  userAnswer String?    // 用户选择的答案
+  isCorrect  Boolean    @default(false)
+  timeSpent  Int        @default(0) // 用时（秒）
+  isMarked   Boolean    @default(false) // 是否标记回头做
+  answeredAt DateTime   @default(now())
+
+  @@unique([examRecordId, questionId])
+}
+
+// ========== 错题本 ==========
+model MistakeItem {
+  id         String   @id @default(cuid())
+  userId     String
+  user       User     @relation(fields: [userId], references: [id])
+  questionId String
+  question   Question @relation(fields: [questionId], references: [id])
+  wrongCount Int      @default(1) // 做错次数
+  mastery    Int      @default(0) // 掌握程度 0-3（0=未掌握，3=已掌握）
+  lastReviewAt DateTime?
+  createdAt  DateTime @default(now())
+  updatedAt  DateTime @updatedAt
+
+  @@unique([userId, questionId])
+}
+
+// ========== 申论作答 ==========
+model EssaySubmission {
+  id           String   @id @default(cuid())
+  userId       String
+  user         User     @relation(fields: [userId], references: [id])
+  questionId   String
+  question     Question @relation(fields: [questionId], references: [id])
+  content      String   // 用户作答内容（Markdown）
+  score        Int?     // AI 评分（0-100）
+  feedback     String?  // AI 点评（Markdown）
+  wordCount    Int      @default(0) // 字数
+  status       String   @default("draft") // draft | submitted | graded
+  submittedAt  DateTime?
+  gradedAt     DateTime?
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+}
